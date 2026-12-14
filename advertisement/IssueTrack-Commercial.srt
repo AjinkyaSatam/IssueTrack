@@ -1,0 +1,26 @@
+1
+00:00:00,550 --> 00:00:03,950
+Too many tasks. Too little clarity.
+
+2
+00:00:04,400 --> 00:00:06,800
+Meet IssueTrack.
+
+3
+00:00:08,100 --> 00:00:12,200
+See your projects, priorities, and progress
+in one clear view.
+
+4
+00:00:14,550 --> 00:00:19,950
+From to do, to in progress, to done.
+Keep every next step moving.
+
+5
+00:00:22,000 --> 00:00:26,000
+Bring your team together,
+with clear roles and shared context.
+
+6
+00:00:27,700 --> 00:00:31,100
+IssueTrack. Make progress visible.

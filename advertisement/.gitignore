@@ -1,0 +1,7 @@
+.deps/
+narration/
+soundtrack.wav
+preview-*.jpg
+audio-timing.json
+render.log
+*-in-progress.mp4

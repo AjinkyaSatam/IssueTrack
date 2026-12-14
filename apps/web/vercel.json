@@ -1,0 +1,1 @@
+{"buildCommand":"cd ../.. && npm run build -w @issuetrack/web","outputDirectory":"dist","rewrites":[{"source":"/((?!.*\\.).*)","destination":"/index.html"}]}
