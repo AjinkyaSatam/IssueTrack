@@ -4,6 +4,53 @@ import { api } from './api';
 import type { User } from './types';
 const message = (e: unknown) => e instanceof Error ? e.message : 'Unable to complete this request.';
 type Invitation = { id: string; email: string; role: string; expiresAt: string; delivery: string };
+type Incoming = { id: string; mailId: string; role: string; workspace: { name: string } };
+export function IncomingInvitations({ accepted }: { accepted: (id: string) => void }) {
+  const [data, setData] = useState<{ count: number; items: Incoming[] }>({ count: 0, items: [] });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const path = '/invitations/incoming';
+  useEffect(() => {
+    let alive = true;
+    let sequence = 0;
+    const refresh = async () => {
+      if (document.hidden || busy) return;
+      const current = ++sequence;
+      try {
+        const result = await api<typeof data>(path);
+        if (alive && sequence === current) setData(result);
+      } catch { /* Retry on the next refresh without interrupting workspace activity. */ }
+    };
+    void refresh();
+    const timer = window.setInterval(refresh, 20000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [busy]);
+  async function join(item: Incoming) {
+    setBusy(true);
+    setError('');
+    try {
+      const result = await api<{ workspaceId: string }>(path + '/' + item.id + '/' + item.mailId + '/accept', 'POST');
+      setData(prev => ({ count: prev.count - 1, items: prev.items.filter(i => i.id !== item.id) }));
+      accepted(result.workspaceId);
+    } catch (e) { setError(message(e)); }
+    finally { setBusy(false); }
+  }
+  if (!data.count && !error) return null;
+  return <section aria-label="Incoming invitations" aria-live="polite" style={{ marginBottom: 20 }}>
+    <div className="section-heading"><h2><Mail size={18} /> Workspace invitations ({data.count})</h2></div>
+    {data.count > 0 && !data.items.length && <p className="helper">Open the invitation in your email to join. If it’s missing, sign out and use “Forgot password” to sign in with an email code. You can then accept here.</p>}
+    {data.items.map(item => <div className="section-heading" key={item.mailId}>
+      <span><strong>{item.workspace.name}</strong> · {item.role.toLowerCase()}</span>
+      <button className="primary" disabled={busy} onClick={() => void join(item)}>Accept invitation</button>
+    </div>)}
+    {error && <p role="alert" className="form-error">{error}</p>}
+  </section>;
+}
 export function Invitations({ workspaceId, owner }: { workspaceId: string; owner: boolean }) {
   const [items, setItems] = useState<Invitation[]>([]);
   const [error, setError] = useState(''); const [notice, setNotice] = useState(''); const [busy, setBusy] = useState(false);

@@ -5,7 +5,8 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:
 import { generateSecret, generateURI, verify } from 'otplib';
 import QRCode from 'qrcode';
 import { Db } from './db';
-import { verifyPassword } from './password';
+import { hashPassword, verifyPassword } from './password';
+import type { ChangePasswordDto } from './dto';
 import { Mail } from './mail';
 export const digest = (s: string) => createHash('sha256').update(s).digest('hex');
 export type LoginResult = { user: { id: string; email: string; name: string }; token: string } | { mfaRequired: true; challenge: string };
@@ -41,6 +42,32 @@ export class Security {
   private async signedIn(user:User, method:string, mfa=false) {
     await this.mail.signInNotice(user,method);
     return this.session(user,method,mfa);
+  }
+  async changePassword(id: string, version: number, dto: ChangePasswordDto) {
+    const updated = await this.db.$transaction(async tx => {
+      const user = await this.lock(tx, id);
+      if (user.tokenVersion !== version) throw new UnauthorizedException('Please sign in again.');
+      if (!await verifyPassword(dto.currentPassword, user.passwordHash))
+        throw new BadRequestException('Your current password is incorrect.');
+      if (dto.currentPassword === dto.newPassword)
+        throw new BadRequestException('Choose a password different from your current one.');
+      const result = await tx.user.update({
+        where: { id },
+        data: {
+          passwordHash: await hashPassword(dto.newPassword), tokenVersion: { increment: 1 },
+          pendingTotp: null, pendingUntil: null,
+        },
+      });
+      await tx.passwordReset.deleteMany({ where: { userId: id } });
+      await tx.emailLoginCode.deleteMany({ where: { userId: id } });
+      await tx.loginChallenge.deleteMany({ where: { userId: id } });
+      await this.mail.enqueue(tx, {
+        to: user.email, subject: 'Your IssueTrack password was changed',
+        text: 'Your password was changed in Profile. Other sessions were signed out. If you did not make this change, use Forgot password to sign in with an email code.',
+      });
+      return result;
+    });
+    return this.session(updated, 'password', updated.mfaEnabled);
   }
   private lock(tx: Prisma.TransactionClient, id: string) {
     return tx.user.update({ where: { id }, data: { mfaFailures: { increment: 0 } } });

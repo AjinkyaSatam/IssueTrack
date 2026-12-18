@@ -1,16 +1,16 @@
 import {
   Body, CanActivate, Controller, ExecutionContext, Get, Injectable,
-  Post, Req, UnauthorizedException, UseGuards,
+  Patch, Post, Req, UnauthorizedException, UseGuards,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { Throttle } from '@nestjs/throttler';
 import { Request } from 'express';
 import { Db, publicUser } from './db';
-import { LoginDto, RegisterDto } from './dto';
+import { ChangePasswordDto, LoginDto, ProfileDto, RegisterDto } from './dto';
 import { hashPassword, verifyPassword } from './password';
 import { Security } from './security';
 
-export type AuthRequest = Request & { userId: string; authMethod?: string; authTime?: number };
+export type AuthRequest = Request & { userId: string; authMethod?: string; authTime?: number; sessionVersion: number };
 @Injectable()
 export class AuthGuard implements CanActivate {
   constructor(private readonly jwt: JwtService, private readonly db: Db) {}
@@ -28,6 +28,7 @@ export class AuthGuard implements CanActivate {
       if (user.mfaEnabled && payload.mfa !== true) throw new Error('MFA required');
       req.authMethod = payload.method; req.authTime = payload.authTime;
       req.userId = payload.sub;
+      req.sessionVersion = user.tokenVersion;
       return true;
     } catch { throw new UnauthorizedException('Your session expired. Please sign in again.'); }
   }
@@ -51,7 +52,7 @@ export class AuthService {
 }
 @Controller('auth')
 export class AuthController {
-  constructor(private readonly auth: AuthService, private readonly db: Db) {}
+  constructor(private readonly auth: AuthService, private readonly db: Db, private readonly security: Security) {}
   @Post('register') @Throttle({ default: { limit: 10, ttl: 60000 } })
   register(@Body() dto: RegisterDto) { return this.auth.register(dto); }
   @Post('login') @Throttle({ default: { limit: 10, ttl: 60000 } })
@@ -59,5 +60,14 @@ export class AuthController {
   @Get('me') @UseGuards(AuthGuard)
   me(@Req() req: AuthRequest) {
     return this.db.user.findUniqueOrThrow({ where: { id: req.userId }, select: publicUser });
+  }
+  @Patch('me') @UseGuards(AuthGuard)
+  update(@Req() req: AuthRequest, @Body() dto: ProfileDto) {
+    return this.db.user.update({ where: { id: req.userId }, data: { name: dto.name }, select: publicUser });
+  }
+  @Post('change-password') @UseGuards(AuthGuard)
+  @Throttle({ default: { limit: 5, ttl: 60000 } })
+  changePassword(@Req() req: AuthRequest, @Body() dto: ChangePasswordDto) {
+    return this.security.changePassword(req.userId, req.sessionVersion, dto);
   }
 }

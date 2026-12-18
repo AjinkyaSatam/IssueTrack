@@ -60,7 +60,7 @@ export function Auth({ onLogin, resetToken, resetComplete, invited = false }: { 
       {resetToken || forgot ? <button type="button" className="text-button" onClick={backToSignIn}>Back to sign in</button> : <>
       {!register && <button type="button" className="text-button forgot-button" onClick={() => { setForgot(true); setError(''); setNotice(''); }}>Forgot password?</button>}
       <p className="auth-switch">{register ? 'Already have an account?' : 'New to IssueTrack?'} <button type="button" className="text-button" onClick={() => { setRegister(!register); setError(''); setNotice(''); }}>{register ? 'Sign in' : 'Create an account'}</button></p></>}
-      <small>Sessions stay in memory. Sign in again after refreshing.</small>
+      <small>You can stay signed in for up to 8 hours in this tab.</small>
     </form></section>
   </div>;
 }

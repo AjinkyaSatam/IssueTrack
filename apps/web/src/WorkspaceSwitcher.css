@@ -1,0 +1,40 @@
+.workspace-switch:focus-within {
+  border-color: #b9acef;
+  box-shadow: 0 0 0 3px #7664ee12;
+}
+.workspace-switch .icon-button { flex: 0 0 30px; padding: 0; }
+.workspace-trigger, .workspace-options button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 0;
+  border-radius: 6px;
+  padding: 6px;
+  text-align: left;
+  color: #303247;
+  background: transparent;
+  font-size: .875rem;
+  font-weight: 600;
+}
+.workspace-trigger { flex: 1; min-width: 0; }
+.workspace-trigger svg, .workspace-options svg { flex: none; margin-left: auto; }
+.workspace-trigger[aria-expanded="true"] svg { transform: rotate(180deg); }
+.workspace-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.workspace-options {
+  position: absolute;
+  z-index: 5;
+  inset: calc(100% + 6px) -1px auto;
+  max-height: min(320px, 50dvh);
+  overflow: auto;
+  padding: 5px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: white;
+  box-shadow: 0 10px 28px #2724491a, 0 2px 6px #2724490a;
+}
+.workspace-options button { width: 100%; overflow-wrap: anywhere; }
+.workspace-options button + button { margin-top: 3px; }
+.workspace-trigger:hover, .workspace-options button:hover { background: #f7f6fc; }
+.workspace-options button[aria-current="true"] { color: #5842be; background: #f1eefe; }
+.workspace-options button[aria-current="true"] .workspace-icon { background: var(--purple); color: white; }
+.workspace-switch button:focus-visible { outline: 2px solid var(--purple); outline-offset: -2px; }

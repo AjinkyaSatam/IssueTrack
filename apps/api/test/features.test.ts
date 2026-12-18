@@ -8,6 +8,7 @@ import request from 'supertest';
 import { AppModule, configure } from '../dist/app';
 import { Db } from '../dist/db';
 import { Mail } from '../dist/mail';
+import { Security } from '../dist/security';
 import { csvCell } from '../dist/reports';
 import { tokenHash } from '../dist/recovery';
 
@@ -81,12 +82,31 @@ test('Reports, password recovery, email invitations and SMTP delivery', { skip: 
       const invited = await request(server).post(base + '/invitations').set(auth(owner.token)).send({ email, role: 'MEMBER' }).expect(201);
       assert.equal(invited.body.token, undefined);
       const first = await latestMail(email, 'invite');
+      const recipient = await account('New user', email);
+      const incoming = '/api/invitations/incoming';
+      const verified = async (id: string) => auth((await app.get(Security).session(
+        await db.user.findUniqueOrThrow({ where: { id } }), 'email-code'
+      )).token);
+      const recipientAuth = await verified(recipient.id);
+      await request(server).get(incoming).set(auth(recipient.token)).expect(200, { count: 1, items: [] });
+      const joinPath = async () => {
+        const { body } = await request(server).get(incoming).set(recipientAuth).expect(200);
+        assert.equal(body.count, 1);
+        assert.equal(body.items[0].workspace.name, 'Reports and invitations');
+        return incoming + '/' + body.items[0].id + '/' + body.items[0].mailId + '/accept';
+      };
+      const stale = await joinPath();
       await request(server).post(base + '/invitations').set(auth(owner.token)).send({ email, role: 'MEMBER' }).expect(201);
       const second = await latestMail(email, 'invite'); assert.notEqual(first, second);
-      const recipient = await account('New user', email);
+      const join = await joinPath();
+      await request(server).post(stale).set(recipientAuth).expect(400);
+      await request(server).post(join).set(auth(recipient.token)).expect(403);
+      await request(server).post(join).set(await verified(outsider.id)).expect(403);
       await request(server).post('/api/invitations/accept').set(auth(recipient.token)).send({ token: first }).expect(400);
       await request(server).post('/api/invitations/accept').set(auth(outsider.token)).send({ token: second }).expect(403);
-      await request(server).post('/api/invitations/accept').set(auth(recipient.token)).send({ token: second }).expect(201);
+      await request(server).post(join).set(recipientAuth).expect(201);
+      await request(server).post(join).set(recipientAuth).expect(400);
+      await request(server).get(incoming).set(recipientAuth).expect(200, { count: 0, items: [] });
       await request(server).get(base + '/projects').set(auth(recipient.token)).expect(200);
       await request(server).post('/api/invitations/accept').set(auth(recipient.token)).send({ token: second }).expect(400);
       await request(server).post(base + '/invitations').set(auth(owner.token)).send({ email: outsider.email, role: 'ADMIN' }).expect(201);
@@ -117,6 +137,24 @@ test('Reports, password recovery, email invitations and SMTP delivery', { skip: 
       await request(server).post('/api/invitations/accept').set(auth(recipient.token)).send({ token }).expect(400);
       assert.equal(await db.membership.count({ where: { userId: recipient.id, workspaceId: ws.body.id } }), 0);
       await db.membership.update({ where: { userId_workspaceId: { userId: owner.id, workspaceId: ws.body.id } }, data: { role: 'OWNER' } });
+    });
+    await t.test('profile edits validate the name and rotate the session after a password change', async () => {
+      const headers = auth(viewer.token);
+      await request(server).patch('/api/auth/me').send({ name: 'Changed' }).expect(401);
+      await request(server).patch('/api/auth/me').set(headers).send({ name: '   ' }).expect(400);
+      const profile = await request(server).patch('/api/auth/me').set(headers).send({ name: ' Updated Viewer ' }).expect(200);
+      assert.deepEqual(profile.body, { id: viewer.id, email: viewer.email, name: 'Updated Viewer' });
+      const change = (currentPassword: string, newPassword: string) =>
+        request(server).post('/api/auth/change-password').set(headers).send({ currentPassword, newPassword });
+      const next = 'unique-test-password-5145';
+      await change('wrong-password', next).expect(400);
+      await change(password, password).expect(400);
+      await change(password, 'short').expect(400);
+      const result = await change(password, next).expect(201);
+      await request(server).get('/api/auth/me').set(headers).expect(401);
+      await request(server).get('/api/auth/me').set(auth(result.body.token)).expect(200, profile.body);
+      await request(server).post('/api/auth/login').send({ email: viewer.email, password }).expect(401);
+      await request(server).post('/api/auth/login').send({ email: viewer.email, password: next }).expect(201);
     });
     await t.test('previously issued reset links remain one-use, expire and revoke sessions', async () => {
       const first=tokenHash(randomUUID()),second=tokenHash(randomUUID()),third=tokenHash(randomUUID());

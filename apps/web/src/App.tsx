@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Activity, Check, CheckCheck, ChevronDown, Circle, CircleDot, FolderKanban, LayoutDashboard, LayoutGrid, List, LoaderCircle, LogOut, MessageSquare, Plus, Search, SlidersHorizontal, Trash2, Users, X } from 'lucide-react';
-import { api, setToken, downloadReport } from './api';
-import { Invitations, AcceptInvitation } from './Invitations';
+import { api, hasSession, setToken, downloadReport } from './api';
+import { Invitations, AcceptInvitation, IncomingInvitations } from './Invitations';
 import { Auth } from './Auth';
+import { Profile } from './Profile';
 import { SecuritySettings } from './SecuritySettings';
 import { Modal } from './Modal';
+import { WorkspaceSwitcher } from './WorkspaceSwitcher';
 import { IssueDetail } from './IssueDetail';
 import { initials, priorities, statuses, statusName, type Issue, type Member, type Project, type Status, type User, type Workspace } from './types';
 
-type View = 'overview' | 'board' | 'team' | 'security';
+type View = 'overview' | 'board' | 'team' | 'security' | 'profile';
 type Dialog = 'workspace' | 'project' | 'issue' | 'member' | null;
 const statusIcon = (s: Status) => s === 'DONE' ? <CheckCheck size={16} /> : s === 'IN_PROGRESS' ? <CircleDot size={16} /> : <Circle size={16} />;
 const message = (e: unknown) => e instanceof Error ? e.message : 'Something went wrong.';
@@ -23,6 +25,8 @@ export default function App() {
   const [inviteToken, setInviteToken] = useState(initialInvite);
   const [exporting, setExporting] = useState('');
   const [user, setUser] = useState<User | null>(null);
+  const [restore, setRestore] = useState<'checking' | 'failed' | 'done'>(() =>
+    !initialReset && hasSession() ? 'checking' : 'done');
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [workspaceId, setWorkspaceId] = useState('');
   const [projects, setProjects] = useState<Project[]>([]);
@@ -50,12 +54,26 @@ export default function App() {
   const issueGeneration = useRef(0);
   const invitedWorkspace = useRef('');
   const logout = useCallback(() => {
+    setRestore('done'); setView('overview');
     generation.current++; issueGeneration.current++;
     setToken(null); setUser(null); setWorkspaceId(''); setProjectId(''); setWorkspaces([]);
     setProjects([]); setIssues([]); setMembers([]); setSelected(null); setDialog(null); setError('');
     setSearch(''); setPriority(''); setMine(false);
   }, []);
   useEffect(() => { window.addEventListener('session-expired', logout); return () => window.removeEventListener('session-expired', logout); }, [logout]);
+  useEffect(() => {
+    if (restore !== 'checking') return;
+    let active = true;
+    api<User>('/auth/me').then(account => {
+      if (active && hasSession()) {
+        setUser(account);
+        setRestore('done');
+      }
+    }).catch(() => {
+      if (active) setRestore(hasSession() ? 'failed' : 'done');
+    });
+    return () => { active = false; };
+  }, [restore]);
   useEffect(() => { if (!notice) return; const timer = setTimeout(() => setNotice(''), 3500); return () => clearTimeout(timer); }, [notice]);
   async function loadWorkspaces() {
     const data = await api<Workspace[]>('/workspaces');
@@ -145,6 +163,12 @@ export default function App() {
     try { await downloadReport('/projects/' + project.id + '/reports/' + format + '?' + query, project.key + '-issues.' + format); }
     catch (e) { setError(message(e)); } finally { setExporting(''); }
   }
+  if (restore === 'checking') return <main className="invitation-gate"><p role="status">Restoring your session…</p></main>;
+  if (restore === 'failed') return <main className="invitation-gate"><section>
+    <p role="alert">We couldn’t check your session. Check your connection and try again.</p>
+    <button className="primary" onClick={() => setRestore('checking')}>Try again</button>
+    <button className="secondary" onClick={logout}>Sign out</button>
+  </section></main>;
   if (!user || resetToken) return <Auth onLogin={result => { setToken(result.token); setUser(result.user); }} resetToken={resetToken || undefined} resetComplete={() => { setResetToken(''); setToken(null); setUser(null); }} invited={!!inviteToken} />;
   if (inviteToken) return <AcceptInvitation token={inviteToken} user={user} accepted={id => { invitedWorkspace.current = id; setInviteToken(''); setUser({ ...user }); setNotice('Welcome to your new workspace.'); }} signOut={logout} cancel={() => setInviteToken('')} />;
   const filtered = issues.filter(x =>
@@ -164,17 +188,33 @@ export default function App() {
   return <div className="app-shell">
     <aside className="sidebar">
       <a className="brand" href="#" onClick={e => { e.preventDefault(); setView('overview'); }}><span className="brand-mark"><Check size={21} strokeWidth={3} /></span>IssueTrack</a>
-      <div className="workspace-switch"><span className="workspace-icon">{workspace ? initials(workspace.name) : 'IT'}</span><select aria-label="Workspace" value={workspaceId} onChange={e => setWorkspaceId(e.target.value)}><option value="" disabled>Your workspace</option>{workspaces.map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</select><ChevronDown size={15} /><button className="icon-button" aria-label="New workspace" title="New workspace" onClick={() => open('workspace')}><Plus size={16} /></button></div>
+      <WorkspaceSwitcher items={workspaces} current={workspace} select={setWorkspaceId} create={() => open('workspace')} />
       <div className="nav-caption">WORKSPACE</div>
       <nav><button className={view === 'overview' ? 'active' : ''} onClick={() => setView('overview')}><LayoutDashboard size={18} /> Overview</button><button className={view === 'board' ? 'active' : ''} onClick={() => setView('board')}><FolderKanban size={18} /> Issue board <span className="nav-count">{issues.length}</span></button><button className={view === 'team' ? 'active' : ''} onClick={() => setView('team')}><Users size={18} /> Team members</button><button onClick={() => setView('security')}>Account security</button></nav>
       <div className="nav-caption projects-caption">PROJECTS{canManage && <button className="icon-button" onClick={() => open('project')} aria-label="New project"><Plus size={16} /></button>}</div>
       <div className="project-nav">{projects.map((p, i) => <button className={p.id === projectId ? 'selected' : ''} key={p.id} onClick={() => { setProjectId(p.id); setView('board'); }}><span className={'project-color color-' + i % 4} />{p.name}</button>)}{!projects.length && <p className="sidebar-empty">Your projects will live here.</p>}</div>
       <div className="sidebar-note"><span className="note-icon"><Activity size={18} /></span><strong>Small steps. Big things.</strong><p>Keep your next move in focus.</p></div>
-      <div className="profile"><span className="avatar">{initials(user.name)}</span><div><strong>{user.name}</strong><span>{role?.toLowerCase() || 'Personal account'}</span></div><button className="icon-button" onClick={logout} aria-label="Sign out" title="Sign out"><LogOut size={17} /></button></div>
+      <div className="profile"><button className="profile-open" aria-label="Profile" title="Profile" aria-current={view === 'profile' ? 'page' : undefined} onClick={() => setView('profile')}><span className="avatar">{initials(user.name)}</span><div><strong>{user.name}</strong><span>{role?.toLowerCase() || 'Personal account'}</span></div></button><button className="icon-button" onClick={logout} aria-label="Sign out" title="Sign out"><LogOut size={17} /></button></div>
     </aside>
-    <main>{view === 'security' ? <SecuritySettings session={r=>{setToken(r.token);setUser(r.user);}}/> : <>
+    <main>{view === 'profile' ? <Profile user={user} security={() => setView('security')} saved={(updated, token) => {
+      if (!hasSession()) return;
+      if (token) setToken(token);
+      invitedWorkspace.current = workspaceId;
+      setUser(updated);
+      setMembers(list => list.map(m => m.userId === updated.id ? { ...m, user: updated } : m));
+      setIssues(list => list.map(issue => ({ ...issue,
+        assignee: issue.assignee?.id === updated.id ? updated : issue.assignee,
+        reporter: issue.reporter.id === updated.id ? updated : issue.reporter,
+      })));
+    }} /> : view === 'security' ? <SecuritySettings session={r=>{setToken(r.token);setUser(r.user);}}/> : <>
       <header className="topbar"><div><span>Workspace</span><span className="breadcrumb">/</span><strong>{view === 'overview' ? 'Overview' : view === 'team' ? 'Team members' : project?.name || 'Issue board'}</strong></div><span className="topbar-note"><span className="live-dot" /> Your team's next chapter</span></header>
       <div className="page-content">
+        <IncomingInvitations key={user.email} accepted={id => {
+          invitedWorkspace.current = id;
+          setUser({ ...user });
+          setView('overview');
+          setNotice('Welcome to your new workspace.');
+        }} />
         {error && <div className="error-banner" role="alert">{error}<button className="icon-button" onClick={() => setError('')} aria-label="Dismiss error"><X size={16} /></button></div>}
         <div className="page-heading"><div><span className="eyebrow">{view === 'team' ? 'BETTER, TOGETHER' : view === 'board' ? 'FROM IDEA TO DONE' : 'LET’S MAKE THINGS HAPPEN'}</span><h1>{view === 'overview' ? 'Your work, in focus' : view === 'team' ? 'The people behind the progress' : project?.name || 'Your issue board'}<span className="heading-dot">.</span></h1><p>{view === 'overview' ? 'A clear view of what’s moving, what’s next, and what needs you.' : view === 'team' ? 'Give everyone the right space to contribute.' : project?.description || 'Every issue has a next step. Make yours count.'}</p></div>
           {view === 'team' && canManage ? <button className="primary" onClick={() => open('member')}><Plus size={17} />Add member</button> : projectId && canWrite ? <button className="primary" onClick={() => open('issue')}><Plus size={17} />New issue</button> : null}

@@ -46,9 +46,27 @@ export class Invitations {
     });
     return { ok: true };
   }
-  async accept(userId: string, token: string) {
+  async incoming(req: AuthRequest) {
+    const { email } = await this.db.user.findUniqueOrThrow({ where: { id: req.userId }, select: { email: true } });
+    const where = {
+      email, usedAt: null, revokedAt: null, expiresAt: { gt: new Date() },
+      workspace: { memberships: { none: { userId: req.userId } } },
+    };
+    // Registration alone does not establish ownership of the email address.
+    if (req.authMethod !== 'email-code') {
+      return { count: await this.db.invitation.count({ where }), items: [] };
+    }
+    const items = await this.db.invitation.findMany({
+      where, orderBy: { createdAt: 'desc' },
+      select: { id: true, mailId: true, role: true, workspace: { select: { name: true } } },
+    });
+    return { count: items.length, items };
+  }
+  async accept(userId: string, proof: { token: string } | { id: string; mailId: string }) {
     return this.db.$transaction(async tx => {
-      const invite = await tx.invitation.findUnique({ where: { tokenHash: tokenHash(token) } });
+      const invite = await tx.invitation.findUnique({
+        where: 'token' in proof ? { tokenHash: tokenHash(proof.token) } : proof,
+      });
       if (!invite || invite.usedAt || invite.revokedAt || invite.expiresAt <= new Date()) throw new BadRequestException('This invitation is invalid or expired. Ask your workspace admin for a new one.');
       const user = await tx.user.findUniqueOrThrow({ where: { id: userId } });
       if (user.email !== invite.email) throw new ForbiddenException('Sign in with the email address that received this invitation.');
@@ -69,5 +87,11 @@ export class InvitationsController {
   @Post('workspaces/:id/invitations') @Throttle({ default: { limit: 10, ttl: 60000 } })
   invite(@Req() r: AuthRequest, @Param('id', ParseUUIDPipe) id: string, @Body() dto: MemberDto) { return this.invitations.invite(r.userId, id, dto); }
   @Delete('workspaces/:id/invitations/:invitationId') revoke(@Req() r: AuthRequest, @Param('id', ParseUUIDPipe) id: string, @Param('invitationId', ParseUUIDPipe) invitationId: string) { return this.invitations.revoke(r.userId, id, invitationId); }
-  @Post('invitations/accept') accept(@Req() r: AuthRequest, @Body() dto: TokenDto) { return this.invitations.accept(r.userId, dto.token); }
+  @Get('invitations/incoming') incoming(@Req() r: AuthRequest) { return this.invitations.incoming(r); }
+  @Post('invitations/incoming/:id/:mailId/accept')
+  join(@Req() r: AuthRequest, @Param('id', ParseUUIDPipe) id: string, @Param('mailId', ParseUUIDPipe) mailId: string) {
+    if (r.authMethod !== 'email-code') throw new ForbiddenException('Sign in with an email code or open the invitation link.');
+    return this.invitations.accept(r.userId, { id, mailId });
+  }
+  @Post('invitations/accept') accept(@Req() r: AuthRequest, @Body() dto: TokenDto) { return this.invitations.accept(r.userId, { token: dto.token }); }
 }

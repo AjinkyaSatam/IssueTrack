@@ -12,6 +12,13 @@ export class LoginDto {
 export class RegisterDto extends LoginDto {
   @Transform(trim) @IsString() @Length(2, 80) name!: string;
 }
+export class ProfileDto {
+  @Transform(trim) @IsString() @Length(2, 80) name!: string;
+}
+export class ChangePasswordDto {
+  @IsString() @Length(12, 128) currentPassword!: string;
+  @IsString() @Length(12, 128) newPassword!: string;
+}
 export class WorkspaceDto {
   @Transform(trim) @IsString() @Length(2, 80) name!: string;
 }

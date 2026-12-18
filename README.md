@@ -47,7 +47,7 @@ PDF/CSV exports, email invitations, email OTP sign-in, sign-in notification emai
 
 A person must create an account before being added by email. Add member also updates an existing member's role. Removal clears assignments in that workspace and immediately revokes workspace access. Every request checks current database membership.
 
-Sessions stay in memory; refreshing requires sign-in. Logout clears the browser token; JWTs expire after eight hours. Password resets increment a session version checked on every authenticated request, revoking all older tokens immediately. CORS allows only WEB_ORIGIN (comma-separated exact origins). Rate limits are process-local; shared storage is needed before scaling to multiple API instances. Production trusts one reverse proxy for the intended Render topology.
+The current tab keeps its JWT in sessionStorage and checks it with /auth/me on reload. Sign-out clears the token. JWTs expire eight hours after issuance. If browser storage is disabled, refreshing requires sign-in. Password resets increment a session version checked on every authenticated request, revoking all older tokens immediately. CORS allows only WEB_ORIGIN (comma-separated exact origins). Rate limits are process-local; shared storage is needed before scaling to multiple API instances. Production trusts one reverse proxy for the intended Render topology.
 
 ## Structure
 
