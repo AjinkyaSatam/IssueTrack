@@ -9,7 +9,7 @@ Requires Node.js 22.12+ (22.x recommended), npm, and running Docker Desktop.
 ~~~powershell
 npm install
 node scripts/setup-env.mjs
-docker compose up -d --wait db
+docker compose up -d --wait db mail
 npm run db:generate
 npm run db:deploy
 npm run dev
@@ -32,7 +32,7 @@ The setup script creates an ignored environment file with a random signing secre
 - Responsive layouts, keyboard-accessible dialogs, input validation and error feedback.
 - Deployable database migration, health endpoint, CI, Render and Vercel configuration.
 
-This is the first working version. GitHub synchronization, PDF/CSV exports, email invitations, password recovery, email verification, refresh tokens, audit history and pagination are future work. Registration is open. Review those requirements before opening a real organization deployment.
+PDF/CSV exports, email invitations, password recovery, authenticator MFA, Google sign-in/account linking and inbound GitHub webhooks are included. External integrations require the configuration in [DEPLOYMENT.md](DEPLOYMENT.md). Email verification for ordinary sign-ups, refresh tokens, audit history and pagination remain future enhancements. Registration is open.
 
 ## Permissions
 
@@ -47,7 +47,7 @@ This is the first working version. GitHub synchronization, PDF/CSV exports, emai
 
 A person must create an account before being added by email. Add member also updates an existing member's role. Removal clears assignments in that workspace and immediately revokes workspace access. Every request checks current database membership.
 
-Sessions stay in memory; refreshing requires sign-in. Logout clears the browser token; JWTs expire after eight hours and have no server-side blacklist. CORS allows only WEB_ORIGIN (comma-separated exact origins). Rate limits are process-local; shared storage is needed before scaling to multiple API instances. Production trusts one reverse proxy for the intended Render topology.
+Sessions stay in memory; refreshing requires sign-in. Logout clears the browser token; JWTs expire after eight hours. Password resets increment a session version checked on every authenticated request, revoking all older tokens immediately. CORS allows only WEB_ORIGIN (comma-separated exact origins). Rate limits are process-local; shared storage is needed before scaling to multiple API instances. Production trusts one reverse proxy for the intended Render topology.
 
 ## Structure
 
@@ -93,7 +93,7 @@ Create the test database once; createdb reports an error if it exists. Tests req
 
 ## Deploy to Render and Vercel
 
-Create a GitHub repository and push this project when ready. This setup does not push or deploy anything.
+Repository: [AjinkyaSatam/IssueTrack](https://github.com/AjinkyaSatam/IssueTrack). Deployment configurations are included; a hosting account must be connected to publish. See [the credential and deployment checklist](DEPLOYMENT.md).
 
 ### Render API and PostgreSQL
 
@@ -151,3 +151,70 @@ npm run test:e2e
 The Playwright test creates a temporary QA account, workspace, project, issues and comment, checks desktop/mobile layouts, then removes its own fixtures. Screenshots go to artifacts/qa (ignored by Git). Set DATABASE_URL to the same local development database as the running API; the test reads apps/api/.env by default. Do not point this browser test at a shared production deployment.
 
 The root package pins the transitive Effect dependency to 3.22.1 to address GHSA-7589-6fvf-x4pw while retaining Prisma's compatible major version. Run npm run audit when updating dependencies.
+
+## Project reports
+
+Open a project and choose Export PDF or Export CSV. Exports follow the current search, priority, and Assigned to me filters. Workspace viewers can export what they are allowed to read; outsiders cannot export a project. Reports contain issue IDs, titles, descriptions, statuses, priorities, assignments, reporters, dates and comment counts. CSV files use UTF-8, quote multiline content and neutralize formula prefixes. PDFs include a summary, wrapping issue details and numbered pages. PDF text uses bundled Noto Sans Latin fonts; other writing systems may need additional font coverage.
+
+Authenticated endpoints: GET /api/projects/:id/reports/pdf and GET /api/projects/:id/reports/csv. Optional parameters: q, priority and assigneeId. Each export is limited to 10,000 matching database rows; use filters for larger projects.
+
+## Password recovery and invitations
+
+Select Forgot password on the sign-in screen. The response is the same whether an account exists or not. Recovery links expire in 30 minutes, work once, and a newer request invalidates the older link. A successful reset signs out existing sessions and queues a confirmation email.
+
+On Team members, owners/admins can send email invitations, see delivery status, resend, and revoke them. Invitations expire after 7 days. Recipients sign in or register using the invited email, then explicitly accept. Invitations never change an existing member's role. Only an owner can invite admins; the sender must still have permission when the invitation is accepted.
+
+Tokens have 256 bits of randomness and are hashed in action records. Browser links carry tokens in the URL fragment, which is removed from the address bar after the page reads it. Fragments are not sent in HTTP referrers. Production uses strict-origin-when-cross-origin; local development uses Google's required no-referrer-when-downgrade policy. Email messages waiting for delivery are encrypted with AES-256-GCM. Delivered or failed message bodies are cleared. Do not rotate MAIL_ENCRYPTION_KEY while messages are queued; otherwise pending messages cannot be decrypted. By default the key derives from JWT_SECRET, so rotating that secret has the same effect.
+
+### Local inbox
+
+~~~powershell
+docker compose up -d --wait db mail
+npm run db:deploy
+npm run dev
+~~~
+
+Open http://localhost:8025 to read local messages. Default SMTP is 127.0.0.1:1025; Mailpit captures messages and does not send them to real recipients. APP_URL defaults to http://localhost:5173. Use that same frontend address when following links.
+
+### Production email
+
+The Render Blueprint defaults to HTTPS delivery through Resend. Set these environment variables in Render:
+
+- APP_URL: the exact HTTPS frontend URL.
+- EMAIL_PROVIDER: resend.
+- RESEND_API_KEY: your provider key, set only in the hosting secret/environment settings.
+- MAIL_FROM: a sender address on your verified sending domain.
+- MAIL_ENCRYPTION_KEY: a stable secret of at least 32 characters; the Blueprint generates one.
+
+Alternatively choose EMAIL_PROVIDER=smtp and configure SMTP_HOST, SMTP_PORT, SMTP_SECURE, SMTP_USER, SMTP_PASS and MAIL_FROM. Set SMTP_SECURE=true for implicit TLS (normally port 465), false for STARTTLS (normally 587). Production SMTP requires TLS. Confirm that your hosting plan permits SMTP connections, or use the HTTPS provider. Do not commit credentials.
+
+A worker in the API process checks the durable database outbox every five seconds, claims jobs with a lease, and retries with backoff up to eight attempts. Undelivered messages older than 30 minutes fail and can be requested again. Delivery status means the mail provider accepted the message, not that it reached an inbox. Resend requests have stable idempotency keys; SMTP delivery is at least once and may duplicate after a process crash. Use MAIL_WORKER_DISABLED=1 only in tests. No real external email has been sent during development checks.
+
+New endpoints:
+- POST /api/auth/forgot-password: email.
+- POST /api/auth/reset-password: token and password.
+- GET/POST /api/workspaces/:id/invitations: list/send; sending uses email and role.
+- DELETE /api/workspaces/:id/invitations/:invitationId: revoke.
+- POST /api/invitations/accept: token, authenticated as the invited account.
+
+The full database integration suite now also requires local Mailpit on ports 1025 and 8025. CI supplies both PostgreSQL and Mailpit. It checks actual SMTP receipt, expired/revoked/superseded links, wrong-account acceptance, concurrent token consumption, session revocation, report permissions, filter behavior, formula escaping and multi-page PDF generation. Mailpit contains only development/test mail; keep its ports bound to loopback.
+
+## Authenticator MFA and Google sign-in
+
+Open Account security after signing in. Confirm your password, choose Set up authenticator, scan the QR code with an authenticator app, and enter its six-digit code. Save the ten recovery codes immediately; they are shown only once and each works once. Replacing codes invalidates the previous set. Enabling, disabling or replacing codes revokes existing sessions and returns a fresh session to the current browser.
+
+When MFA is enabled, both password and Google login return only a three-minute challenge. Verification is required before an API session is issued. Authenticator codes cannot be reused in the same time step. Five incorrect factor attempts lock verification for ten minutes across challenges. Sensitive security changes require a password or a Google sign-in within the last five minutes, plus an unused factor when MFA is enabled. A password reset preserves active MFA; keep recovery codes for a lost phone.
+
+TOTP secrets are encrypted at rest with AES-256-GCM; recovery codes are hashed. Set a stable MFA_ENCRYPTION_KEY of at least 32 characters in production. The Render Blueprint generates one. Preserve it with database backups: changing it without a key migration makes existing authenticators unusable. Development falls back to JWT_SECRET; npm run setup initializes an explicit key while preserving that fallback value for existing local data.
+
+Set GOOGLE_CLIENT_ID on the API to a Google OAuth Web application client ID. The frontend discovers this public ID from /api/auth/config and displays Google's official sign-in button only when configured. No Google client secret, manually copied access token or Google password is needed. The backend verifies Google's signed ID token, audience, expiry, verified email and one-use nonce. Existing password accounts must explicitly link Google from Account security using their password; matching email alone never links an account. Google accounts with third-party email addresses must create a password account first and then link it.
+
+A new Google-only account can confirm authenticator settings with a fresh Google sign-in. To add a password, use Forgot password with its email address. Follow [Google's client setup guide](https://developers.google.com/identity/gsi/web/guides/get-google-api-clientid) and the exact origins in [DEPLOYMENT.md](DEPLOYMENT.md). Live Google sign-in still needs your real client ID; tests use a stub at the Google verification boundary and do not claim a live Google login.
+
+## Inbound GitHub integration
+
+Configure GITHUB_WEBHOOK_SECRET, GITHUB_REPOSITORY and GITHUB_PROJECT_ID on the API. Add a repository webhook at https://YOUR-API.onrender.com/api/integrations/github using application/json, the same secret, and Issues, Pull requests and Push events. No GitHub personal access token is required for this inbound integration.
+
+Opened/edited/closed/reopened GitHub issues create or update mapped local issues. GitHub issue numbers are stored separately from IssueTrack issue numbers. The workspace owner is the local reporter. A pull request targeting the default branch that mentions APP-12 moves a BACKLOG/TODO issue into IN_PROGRESS. A default-branch commit or merged pull request containing Fixes APP-12, Closes APP-12 or Resolves APP-12 marks it DONE. Replace APP with your project's key. Other branches do not complete issues. Webhooks require a valid SHA-256 signature and the configured repository; repeated payloads are ignored transactionally. Refresh the board to see incoming changes.
+
+This integration handles new inbound events for one configured repository/project per API instance. It does not import old GitHub issues, publish changes back to GitHub, synchronize comments/labels/assignees, or recreate a mapped issue deleted locally. Event receipts are retained for replay protection. The full test suite covers signature rejection, repository isolation, duplicate/concurrent deliveries, issue updates and branch-aware status changes.

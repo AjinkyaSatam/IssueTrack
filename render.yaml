@@ -19,6 +19,19 @@ services:
         generateValue: true
       - key: WEB_ORIGIN
         sync: false
+      - key: APP_URL
+        sync: false
+      - key: EMAIL_PROVIDER
+        value: resend
+      - key: RESEND_API_KEY
+        sync: false
+      - key: MAIL_FROM
+        sync: false
+      - key: MAIL_ENCRYPTION_KEY
+        generateValue: true
+      - key: MFA_ENCRYPTION_KEY
+        generateValue: true
+      # Add GOOGLE_CLIENT_ID and optional GITHUB_* values in Render's Environment tab.
 databases:
   - name: issuetrack-db
     databaseName: issuetrack

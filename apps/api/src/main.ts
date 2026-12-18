@@ -4,7 +4,7 @@ import { NestFactory } from '@nestjs/core';
 import { AppModule, configure } from './app';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create(AppModule, {rawBody:true});
   configure(app);
   // Render is the only trusted proxy in production; local development trusts none.
   if (process.env.NODE_ENV === 'production') app.getHttpAdapter().getInstance().set('trust proxy', 1);

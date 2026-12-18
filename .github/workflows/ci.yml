@@ -4,6 +4,9 @@ jobs:
   check:
     runs-on: ubuntu-latest
     services:
+      mail:
+        image: axllent/mailpit:v1.27
+        ports: ["1025:1025", "8025:8025"]
       postgres:
         image: postgres:17-alpine
         env:
@@ -17,6 +20,7 @@ jobs:
       JWT_SECRET: ci-only-secret-with-at-least-32-characters
       WEB_ORIGIN: http://localhost:5173
       TEST_DATABASE: "1"
+      MAIL_WORKER_DISABLED: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

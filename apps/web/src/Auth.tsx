@@ -2,17 +2,32 @@ import { useState, type FormEvent } from 'react';
 import { Check, CheckCheck, LoaderCircle, ShieldCheck } from 'lucide-react';
 import { api } from './api';
 import type { User } from './types';
+import { GoogleButton } from './GoogleButton';
 export type AuthResult = { token: string; user: User };
-export function Auth({ onLogin }: { onLogin: (result: AuthResult) => void }) {
+export function Auth({ onLogin, resetToken, resetComplete, invited = false }: { onLogin: (result: AuthResult) => void; resetToken?: string; resetComplete?: () => void; invited?: boolean }) {
   const [register, setRegister] = useState(false);
+  const [forgot, setForgot] = useState(false);
+  const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [challenge, setChallenge] = useState('');
+  function received(result: AuthResult | {mfaRequired:true;challenge:string}) { if ('mfaRequired' in result) setChallenge(result.challenge); else onLogin(result); }
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); setBusy(true); setError('');
     const fields = Object.fromEntries(new FormData(event.currentTarget));
-    try { onLogin(await api<AuthResult>('/auth/' + (register ? 'register' : 'login'), 'POST', fields)); }
+    try {
+      if (resetToken) {
+        if (fields.password !== fields.confirmPassword) throw new Error('Passwords do not match.');
+        const result = await api<{ message: string }>('/auth/reset-password', 'POST', { token: resetToken, password: fields.password });
+        setNotice(result.message); resetComplete?.();
+      } else if (forgot) {
+        const result = await api<{ message: string }>('/auth/forgot-password', 'POST', { email: fields.email });
+        setNotice(result.message);
+      } else received(await api<AuthResult | {mfaRequired:true;challenge:string}>('/auth/' + (register ? 'register' : 'login'), 'POST', fields));
+    }
     catch (e) { setError(e instanceof Error ? e.message : 'Sign in failed.'); } finally { setBusy(false); }
   }
+  if (challenge) return <main className="invitation-gate"><form className="dialog-form" onSubmit={async e=>{e.preventDefault();setBusy(true);setError('');const code=String(new FormData(e.currentTarget).get('code'));try{onLogin(await api<AuthResult>('/auth/mfa/verify','POST',{challenge,code}));}catch(e){setError(e instanceof Error?e.message:'Verification failed.');}finally{setBusy(false);}}}><h1>Two-step verification</h1><p>Enter an unused authenticator code or a saved recovery code. This sign-in expires in three minutes.</p><label>Verification code<input name="code" autoComplete="one-time-code" required maxLength={32} autoFocus/></label>{error&&<p role="alert" className="form-error">{error}</p>}<button className="primary" disabled={busy}>Verify and sign in</button><button className="secondary" type="button" onClick={()=>{setChallenge('');setError('');}}>Back to sign in</button></form></main>;
   return <div className="auth-shell">
     <section className="auth-story">
       <div className="brand"><span className="brand-mark"><Check size={24} strokeWidth={3} /></span>IssueTrack<span className="brand-label">WORKSPACE</span></div>
@@ -21,14 +36,19 @@ export function Auth({ onLogin }: { onLogin: (result: AuthResult) => void }) {
       </div><div className="story-footer"><ShieldCheck size={17} /> A focused space for the way your team works.</div>
     </section>
     <section className="auth-form-wrap"><form className="auth-form" onSubmit={submit}>
-      <span className="eyebrow purple">YOUR NEXT CHAPTER</span><h2>{register ? 'Make room for progress.' : 'Welcome back.'}</h2><p>{register ? 'Create your account and start your first workspace.' : 'Sign in to pick up where your team left off.'}</p>
+      <span className="eyebrow purple">YOUR NEXT CHAPTER</span><h2>{resetToken ? 'Choose a new password.' : forgot ? 'Reset your password.' : register ? 'Make room for progress.' : 'Welcome back.'}</h2><p>{resetToken ? 'Choose at least 12 characters. Existing sessions will be signed out.' : forgot ? 'Enter your email to request a reset link.' : invited ? 'Sign in or create an account using the email address that received your invitation.' : register ? 'Create your account and start your first workspace.' : 'Sign in to pick up where your team left off.'}</p>
       {register && <label>Your name<input name="name" autoComplete="name" placeholder="Alex Morgan" minLength={2} maxLength={80} required /></label>}
-      <label>Email address<input name="email" type="email" autoComplete="email" placeholder="you@company.com" maxLength={254} required /></label>
-      <label>Password<input name="password" type="password" autoComplete={register ? 'new-password' : 'current-password'} placeholder="At least 12 characters" minLength={12} maxLength={128} required /></label>
+      {!resetToken && <label>Email address<input name="email" type="email" autoComplete="email" placeholder="you@company.com" maxLength={254} required /></label>}
+      {!forgot && <label>Password<input name="password" type="password" autoComplete={register || resetToken ? 'new-password' : 'current-password'} placeholder="At least 12 characters" minLength={12} maxLength={128} required /></label>}
+      {resetToken && <label>Confirm password<input name="confirmPassword" type="password" autoComplete="new-password" minLength={12} maxLength={128} required /></label>}
+      {notice && <p className="success-message" role="status">{notice}</p>}
       {error && <p className="form-error" role="alert">{error}</p>}
-      <button className="primary auth-submit" disabled={busy}>{busy ? <LoaderCircle className="spin" size={18} /> : null}{register ? 'Create account' : 'Sign in'}</button>
-      <p className="auth-switch">{register ? 'Already have an account?' : 'New to IssueTrack?'} <button type="button" className="text-button" onClick={() => { setRegister(!register); setError(''); }}>{register ? 'Sign in' : 'Create an account'}</button></p>
+      <button className="primary auth-submit" disabled={busy}>{busy ? <LoaderCircle className="spin" size={18} /> : null}{resetToken ? 'Save new password' : forgot ? 'Send reset link' : register ? 'Create account' : 'Sign in'}</button>
+      {resetToken || forgot ? <button type="button" className="text-button" onClick={() => { resetComplete?.(); setForgot(false); setError(''); setNotice(''); }}>Back to sign in</button> : <>
+      {!register && <button type="button" className="text-button forgot-button" onClick={() => { setForgot(true); setError(''); setNotice(''); }}>Forgot password?</button>}
+      <p className="auth-switch">{register ? 'Already have an account?' : 'New to IssueTrack?'} <button type="button" className="text-button" onClick={() => { setRegister(!register); setError(''); setNotice(''); }}>{register ? 'Sign in' : 'Create an account'}</button></p></>}
       <small>Sessions stay in memory. Sign in again after refreshing.</small>
+      {!forgot && !resetToken && <GoogleButton done={received} />}
     </form></section>
   </div>;
 }

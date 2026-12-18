@@ -1,18 +1,27 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Activity, Check, CheckCheck, ChevronDown, Circle, CircleDot, FolderKanban, LayoutDashboard, LayoutGrid, List, LoaderCircle, LogOut, MessageSquare, Plus, Search, SlidersHorizontal, Trash2, Users, X } from 'lucide-react';
-import { api, setToken } from './api';
+import { api, setToken, downloadReport } from './api';
+import { Invitations, AcceptInvitation } from './Invitations';
 import { Auth } from './Auth';
+import { SecuritySettings } from './SecuritySettings';
 import { Modal } from './Modal';
 import { IssueDetail } from './IssueDetail';
 import { initials, priorities, statuses, statusName, type Issue, type Member, type Project, type Status, type User, type Workspace } from './types';
 
-type View = 'overview' | 'board' | 'team';
+type View = 'overview' | 'board' | 'team' | 'security';
 type Dialog = 'workspace' | 'project' | 'issue' | 'member' | null;
 const statusIcon = (s: Status) => s === 'DONE' ? <CheckCheck size={16} /> : s === 'IN_PROGRESS' ? <CircleDot size={16} /> : <Circle size={16} />;
 const message = (e: unknown) => e instanceof Error ? e.message : 'Something went wrong.';
 const date = (v: string) => new Date(v).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+const actionLink = new URLSearchParams(window.location.hash.slice(1));
+const initialReset = actionLink.get('reset') || '';
+const initialInvite = actionLink.get('invite') || '';
+if (initialReset || initialInvite) window.history.replaceState(null, '', window.location.pathname + window.location.search);
 
 export default function App() {
+  const [resetToken, setResetToken] = useState(initialReset);
+  const [inviteToken, setInviteToken] = useState(initialInvite);
+  const [exporting, setExporting] = useState('');
   const [user, setUser] = useState<User | null>(null);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [workspaceId, setWorkspaceId] = useState('');
@@ -39,6 +48,7 @@ export default function App() {
   const canManage = role === 'OWNER' || role === 'ADMIN';
   const generation = useRef(0);
   const issueGeneration = useRef(0);
+  const invitedWorkspace = useRef('');
   const logout = useCallback(() => {
     generation.current++; issueGeneration.current++;
     setToken(null); setUser(null); setWorkspaceId(''); setProjectId(''); setWorkspaces([]);
@@ -56,7 +66,7 @@ export default function App() {
     if (!user) return;
     let alive = true;
     api<Workspace[]>('/workspaces').then(data => {
-      if (alive) { setWorkspaces(data); setWorkspaceId(data[0]?.id || ''); }
+      if (alive) { setWorkspaces(data); setWorkspaceId(data.some(w => w.id === invitedWorkspace.current) ? invitedWorkspace.current : data[0]?.id || ''); invitedWorkspace.current = ''; }
     }).catch(e => { if (alive) setError(message(e)); });
     return () => { alive = false; };
   }, [user]);
@@ -125,7 +135,18 @@ export default function App() {
       else setMembers(await api<Member[]>('/workspaces/' + workspaceId + '/members'));
     } catch (e) { setError(message(e)); }
   }
-  if (!user) return <Auth onLogin={result => { setToken(result.token); setUser(result.user); }} />;
+  async function exportReport(format: 'pdf' | 'csv') {
+    if (!project) return;
+    setExporting(format); setError('');
+    const query = new URLSearchParams();
+    if (search) query.set('q', search);
+    if (priority) query.set('priority', priority);
+    if (mine && user) query.set('assigneeId', user.id);
+    try { await downloadReport('/projects/' + project.id + '/reports/' + format + '?' + query, project.key + '-issues.' + format); }
+    catch (e) { setError(message(e)); } finally { setExporting(''); }
+  }
+  if (!user || resetToken) return <Auth onLogin={result => { setToken(result.token); setUser(result.user); }} resetToken={resetToken || undefined} resetComplete={() => { setResetToken(''); setToken(null); setUser(null); }} invited={!!inviteToken} />;
+  if (inviteToken) return <AcceptInvitation token={inviteToken} user={user} accepted={id => { invitedWorkspace.current = id; setInviteToken(''); setUser({ ...user }); setNotice('Welcome to your new workspace.'); }} signOut={logout} cancel={() => setInviteToken('')} />;
   const filtered = issues.filter(x =>
     (x.title.toLowerCase().includes(search.toLowerCase()) || (project?.key + '-' + x.number).toLowerCase().includes(search.toLowerCase())) &&
     (!priority || x.priority === priority) && (!mine || x.assigneeId === user.id));
@@ -145,13 +166,13 @@ export default function App() {
       <a className="brand" href="#" onClick={e => { e.preventDefault(); setView('overview'); }}><span className="brand-mark"><Check size={21} strokeWidth={3} /></span>IssueTrack</a>
       <div className="workspace-switch"><span className="workspace-icon">{workspace ? initials(workspace.name) : 'IT'}</span><select aria-label="Workspace" value={workspaceId} onChange={e => setWorkspaceId(e.target.value)}><option value="" disabled>Your workspace</option>{workspaces.map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</select><ChevronDown size={15} /><button className="icon-button" aria-label="New workspace" title="New workspace" onClick={() => open('workspace')}><Plus size={16} /></button></div>
       <div className="nav-caption">WORKSPACE</div>
-      <nav><button className={view === 'overview' ? 'active' : ''} onClick={() => setView('overview')}><LayoutDashboard size={18} /> Overview</button><button className={view === 'board' ? 'active' : ''} onClick={() => setView('board')}><FolderKanban size={18} /> Issue board <span className="nav-count">{issues.length}</span></button><button className={view === 'team' ? 'active' : ''} onClick={() => setView('team')}><Users size={18} /> Team members</button></nav>
+      <nav><button className={view === 'overview' ? 'active' : ''} onClick={() => setView('overview')}><LayoutDashboard size={18} /> Overview</button><button className={view === 'board' ? 'active' : ''} onClick={() => setView('board')}><FolderKanban size={18} /> Issue board <span className="nav-count">{issues.length}</span></button><button className={view === 'team' ? 'active' : ''} onClick={() => setView('team')}><Users size={18} /> Team members</button><button onClick={() => setView('security')}>Account security</button></nav>
       <div className="nav-caption projects-caption">PROJECTS{canManage && <button className="icon-button" onClick={() => open('project')} aria-label="New project"><Plus size={16} /></button>}</div>
       <div className="project-nav">{projects.map((p, i) => <button className={p.id === projectId ? 'selected' : ''} key={p.id} onClick={() => { setProjectId(p.id); setView('board'); }}><span className={'project-color color-' + i % 4} />{p.name}</button>)}{!projects.length && <p className="sidebar-empty">Your projects will live here.</p>}</div>
       <div className="sidebar-note"><span className="note-icon"><Activity size={18} /></span><strong>Small steps. Big things.</strong><p>Keep your next move in focus.</p></div>
       <div className="profile"><span className="avatar">{initials(user.name)}</span><div><strong>{user.name}</strong><span>{role?.toLowerCase() || 'Personal account'}</span></div><button className="icon-button" onClick={logout} aria-label="Sign out" title="Sign out"><LogOut size={17} /></button></div>
     </aside>
-    <main>
+    <main>{view === 'security' ? <SecuritySettings session={r=>{setToken(r.token);setUser(r.user);}}/> : <>
       <header className="topbar"><div><span>Workspace</span><span className="breadcrumb">/</span><strong>{view === 'overview' ? 'Overview' : view === 'team' ? 'Team members' : project?.name || 'Issue board'}</strong></div><span className="topbar-note"><span className="live-dot" /> Your team's next chapter</span></header>
       <div className="page-content">
         {error && <div className="error-banner" role="alert">{error}<button className="icon-button" onClick={() => setError('')} aria-label="Dismiss error"><X size={16} /></button></div>}
@@ -163,8 +184,10 @@ export default function App() {
           <div className="section-heading"><h2>Workspace members <span className="pill">{members.length}</span></h2><span>Roles keep responsibilities clear.</span></div>
           <div className="table-wrap"><table><thead><tr><th>MEMBER</th><th>EMAIL</th><th>ROLE</th><th><span className="sr-only">Actions</span></th></tr></thead><tbody>{members.map(member => <tr key={member.userId}><td><span className="member-cell"><span className="avatar">{initials(member.user.name)}</span><strong>{member.user.name}{member.userId === user.id && <small> (you)</small>}</strong></span></td><td>{member.user.email}</td><td><span className="role-badge">{member.role.toLowerCase()}</span></td><td>{canManage && member.role !== 'OWNER' && (role === 'OWNER' || member.role !== 'ADMIN') && <button className="icon-button danger" aria-label={'Remove ' + member.user.name} onClick={() => void removeMember(member)}><Trash2 size={16} /></button>}</td></tr>)}</tbody></table></div>
           <p className="helper">Members need an existing account. Use “Add member” to update a role. Viewers have read-only access.</p>
+          {canManage && <Invitations key={workspaceId} workspaceId={workspaceId} owner={role === 'OWNER'} />}
         </> : !projectId ? <div className="welcome-empty"><span className="empty-icon"><FolderKanban size={32} /></span><h2>Start with a project.</h2><p>Give your work a home, then break it down into clear, achievable issues.</p>{canManage ? <button className="primary" onClick={() => open('project')}><Plus size={17} />Create project</button> : <p>Ask an owner or admin to create a project.</p>}</div>
         : <>
+          <div className="report-actions"><span>Export matching issues</span><button className="secondary" disabled={!!exporting || loading} onClick={() => void exportReport('pdf')}>{exporting === 'pdf' && <LoaderCircle size={16} className="spin" />}Export PDF</button><button className="secondary" disabled={!!exporting || loading} onClick={() => void exportReport('csv')}>{exporting === 'csv' && <LoaderCircle size={16} className="spin" />}Export CSV</button></div>
           {view === 'overview' && <>
             <div className="project-context"><span className="project-badge">{project?.key}</span><select aria-label="Overview project" value={projectId} onChange={e => setProjectId(e.target.value)}>{projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select><ChevronDown size={15} /><span>Project overview</span></div>
             <div className="stats-grid">{[
@@ -182,7 +205,7 @@ export default function App() {
         </>}
         <footer className="page-footer"><span>IssueTrack</span><span>Make progress visible.</span></footer>
       </div>
-    </main>
+    </>}</main>
     {notice && <div className="toast" role="status"><Check size={17} />{notice}</div>}
     {dialog && <Modal title={dialog === 'workspace' ? 'Create a workspace' : dialog === 'project' ? 'Create a project' : dialog === 'member' ? 'Add or update a member' : 'Create an issue'} close={() => { if (!busy) setDialog(null); }}><form onSubmit={create} className="dialog-form">
       {(dialog === 'workspace' || dialog === 'project') && <label>Name<input name="name" autoFocus required minLength={2} maxLength={dialog === 'workspace' ? 80 : 100} placeholder={dialog === 'workspace' ? 'e.g. Acme Studio' : 'e.g. Customer platform'} /></label>}

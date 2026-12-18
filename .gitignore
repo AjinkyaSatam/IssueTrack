@@ -12,3 +12,4 @@ playwright-report/
 artifacts/qa/
 .demo-credentials.json
 artifacts/demo/
+artifacts/reports/

@@ -14,6 +14,14 @@ import { Db } from './db';
 import { Access } from './access';
 import { AuthController, AuthGuard, AuthService } from './auth';
 import { WorkController, WorkService } from './work';
+import { Mail } from './mail';
+import { Recovery, RecoveryController } from './recovery';
+import { Invitations, InvitationsController } from './invitations';
+import { Reports, ReportsController } from './reports';
+import { Security } from './security';
+import { SecurityController } from './security-controller';
+import { GoogleAuth, GoogleController, GoogleIdentity } from './google';
+import { GithubController } from './github';
 
 @Catch(Prisma.PrismaClientKnownRequestError)
 class DatabaseFilter implements ExceptionFilter {
@@ -44,9 +52,9 @@ class HealthController {
     }),
     ThrottlerModule.forRoot([{ ttl: 60000, limit: 120 }]),
   ],
-  controllers: [AuthController, WorkController, HealthController],
+  controllers: [AuthController, WorkController, HealthController, RecoveryController, InvitationsController, ReportsController, SecurityController, GoogleController, GithubController],
   providers: [
-    Db, Access, AuthGuard, AuthService, WorkService,
+    Db, Access, AuthGuard, AuthService, WorkService, Mail, Recovery, Invitations, Reports, Security, GoogleAuth, GoogleIdentity,
     { provide: APP_GUARD, useClass: ThrottlerGuard },
     { provide: APP_FILTER, useClass: DatabaseFilter },
   ],

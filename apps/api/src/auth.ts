@@ -8,20 +8,25 @@ import { Request } from 'express';
 import { Db, publicUser } from './db';
 import { LoginDto, RegisterDto } from './dto';
 import { hashPassword, verifyPassword } from './password';
+import { Security } from './security';
 
-export type AuthRequest = Request & { userId: string };
+export type AuthRequest = Request & { userId: string; authMethod?: string; authTime?: number };
 @Injectable()
 export class AuthGuard implements CanActivate {
-  constructor(private readonly jwt: JwtService) {}
+  constructor(private readonly jwt: JwtService, private readonly db: Db) {}
   async canActivate(context: ExecutionContext) {
     const req = context.switchToHttp().getRequest<AuthRequest>();
     const header = req.headers.authorization;
     if (!header?.startsWith('Bearer ')) throw new UnauthorizedException('Please sign in.');
     try {
-      const payload = await this.jwt.verifyAsync<{ sub: string }>(header.slice(7), {
+      const payload = await this.jwt.verifyAsync<{ sub: string; ver?: number; mfa?: boolean; method?: string; authTime?: number }>(header.slice(7), {
         algorithms: ['HS256'], issuer: 'issuetrack', audience: 'issuetrack-web',
       });
       if (typeof payload.sub !== 'string') throw new Error('Invalid subject');
+      const user = await this.db.user.findUnique({ where: { id: payload.sub }, select: { tokenVersion: true, mfaEnabled: true } });
+      if (!user || user.tokenVersion !== (payload.ver ?? 0)) throw new Error('Session revoked');
+      if (user.mfaEnabled && payload.mfa !== true) throw new Error('MFA required');
+      req.authMethod = payload.method; req.authTime = payload.authTime;
       req.userId = payload.sub;
       return true;
     } catch { throw new UnauthorizedException('Your session expired. Please sign in again.'); }
@@ -30,22 +35,18 @@ export class AuthGuard implements CanActivate {
 @Injectable()
 export class AuthService {
   private readonly dummyHash = hashPassword('a-dummy-password-never-used');
-  constructor(private readonly db: Db, private readonly jwt: JwtService) {}
+  constructor(private readonly db: Db, private readonly security: Security) {}
   async register(dto: RegisterDto) {
     const user = await this.db.user.create({
       data: { email: dto.email.toLowerCase(), name: dto.name, passwordHash: await hashPassword(dto.password) },
-      select: publicUser,
     });
-    return { user, token: await this.jwt.signAsync({ sub: user.id }) };
+    return this.security.finish(user);
   }
   async login(dto: LoginDto) {
     const user = await this.db.user.findUnique({ where: { email: dto.email.toLowerCase() } });
     const valid = await verifyPassword(dto.password, user?.passwordHash ?? await this.dummyHash);
     if (!user || !valid) throw new UnauthorizedException('Email or password is incorrect.');
-    return {
-      user: { id: user.id, name: user.name, email: user.email },
-      token: await this.jwt.signAsync({ sub: user.id }),
-    };
+    return this.security.finish(user);
   }
 }
 @Controller('auth')

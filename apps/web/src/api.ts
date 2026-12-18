@@ -1,6 +1,20 @@
 const base = (import.meta as ImportMeta & { env: Record<string, string> }).env.VITE_API_URL?.replace(/\/$/, '') || '/api';
 let token: string | null = null;
 export function setToken(value: string | null) { token = value; }
+export async function downloadReport(path: string, filename: string) {
+  let response: Response;
+  try { response = await fetch(base + path, { headers: token ? { Authorization: 'Bearer ' + token } : {} }); }
+  catch { throw new Error('Cannot reach IssueTrack. Check that the API is running.'); }
+  if (!response.ok) {
+    if (response.status === 401) window.dispatchEvent(new Event('session-expired'));
+    const body = await response.json().catch(() => ({}));
+    throw new Error(body.message || 'Could not export this report.');
+  }
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a'); link.href = url; link.download = filename; link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 export async function api<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
   let response: Response;
   try {

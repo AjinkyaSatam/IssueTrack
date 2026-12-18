@@ -28,11 +28,24 @@ model User {
   email        String       @unique
   name         String
   passwordHash String
+  tokenVersion Int          @default(0)
+  mfaEnabled Boolean @default(false)
+  totpSecret String?
+  pendingTotp String?
+  pendingUntil DateTime?
+  lastTotpStep Int @default(-1)
+  mfaFailures Int @default(0)
+  mfaLockedUntil DateTime?
+  googleSubject String? @unique
+  recoveryCodes RecoveryCode[]
+  loginChallenges LoginChallenge[]
   createdAt    DateTime     @default(now())
   memberships Membership[]
   reported     Issue[]      @relation("Reporter")
   assigned     Issue[]      @relation("Assignee")
   comments     Comment[]
+  passwordReset PasswordReset?
+  invitationsSent Invitation[]
 }
 model Workspace {
   id          String       @id @default(uuid()) @db.Uuid
@@ -40,6 +53,7 @@ model Workspace {
   createdAt   DateTime     @default(now())
   memberships Membership[]
   projects    Project[]
+  invitations Invitation[]
 }
 model Membership {
   userId      String    @db.Uuid
@@ -60,6 +74,7 @@ model Project {
   createdAt   DateTime  @default(now())
   workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   issues      Issue[]
+  githubIssues GithubIssue[]
   @@unique([workspaceId, key])
 }
 model Issue {
@@ -91,4 +106,72 @@ model Comment {
   issue     Issue    @relation(fields: [issueId], references: [id], onDelete: Cascade)
   author    User     @relation(fields: [authorId], references: [id])
   @@index([issueId, createdAt])
+}
+
+model PasswordReset {
+  userId    String   @id @db.Uuid
+  tokenHash String   @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Invitation {
+  id          String    @id @default(uuid()) @db.Uuid
+  workspaceId String    @db.Uuid
+  invitedById String    @db.Uuid
+  email       String
+  role        Role
+  tokenHash   String    @unique
+  expiresAt   DateTime
+  createdAt   DateTime  @default(now())
+  usedAt      DateTime?
+  revokedAt   DateTime?
+  mailId      String
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  invitedBy   User      @relation(fields: [invitedById], references: [id], onDelete: Cascade)
+  @@unique([workspaceId, email])
+}
+
+model MailJob {
+  id            String   @id @default(uuid()) @db.Uuid
+  payload       String?
+  attempts      Int      @default(0)
+  nextAttemptAt DateTime @default(now())
+  lockedUntil   DateTime @default(now())
+  createdAt     DateTime @default(now())
+  sentAt        DateTime?
+  failedAt      DateTime?
+  @@index([sentAt, failedAt, nextAttemptAt])
+}
+model RecoveryCode {
+  hash String @id
+  userId String @db.Uuid
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([userId])
+}
+model LoginChallenge {
+  hash String @id
+  userId String @db.Uuid
+  version Int
+  method String
+  expiresAt DateTime
+  usedAt DateTime?
+  attempts Int @default(0)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+model GoogleNonce {
+  hash String @id
+  expiresAt DateTime
+}
+model GithubIssue {
+  projectId String @db.Uuid
+  number Int
+  issueId String @unique @db.Uuid
+  project Project @relation(fields:[projectId], references:[id], onDelete:Cascade)
+  @@id([projectId,number])
+}
+model WebhookReceipt {
+  id String @id
+  createdAt DateTime @default(now())
 }

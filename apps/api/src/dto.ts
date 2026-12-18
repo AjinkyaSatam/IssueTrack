@@ -41,3 +41,12 @@ export class MemberDto {
   @Transform(trim) @IsEmail() @MaxLength(254) email!: string;
   @IsIn([Role.ADMIN, Role.MEMBER, Role.VIEWER]) role!: Role;
 }
+export class ForgotPasswordDto {
+  @Transform(trim) @IsEmail() @MaxLength(254) email!: string;
+}
+export class TokenDto {
+  @Matches(/^[a-f0-9]{64}$/) token!: string;
+}
+export class ResetPasswordDto extends TokenDto {
+  @IsString() @Length(12, 128) password!: string;
+}
