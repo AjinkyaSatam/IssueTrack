@@ -22,8 +22,16 @@ services:
       - key: APP_URL
         sync: false
       - key: EMAIL_PROVIDER
-        value: resend
-      - key: RESEND_API_KEY
+        value: smtp
+      - key: SMTP_HOST
+        value: smtp.gmail.com
+      - key: SMTP_PORT
+        value: "587"
+      - key: SMTP_SECURE
+        value: "false"
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASS
         sync: false
       - key: MAIL_FROM
         sync: false
@@ -31,7 +39,9 @@ services:
         generateValue: true
       - key: MFA_ENCRYPTION_KEY
         generateValue: true
-      # Add GOOGLE_CLIENT_ID and optional GITHUB_* values in Render's Environment tab.
+      # SMTP requires a hosting plan that permits outbound port 587.
+      # For Resend instead: EMAIL_PROVIDER=resend, RESEND_API_KEY and a verified MAIL_FROM.
+      # Add optional GITHUB_* values in Render's Environment tab.
 databases:
   - name: issuetrack-db
     databaseName: issuetrack

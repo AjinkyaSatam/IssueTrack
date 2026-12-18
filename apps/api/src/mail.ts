@@ -4,7 +4,7 @@ import nodemailer from 'nodemailer';
 import { Prisma } from '@prisma/client';
 import { Db } from './db';
 
-type Message = { to: string; subject: string; text: string; action?: { kind: 'reset' | 'invite'; tokenHash: string } };
+type Message = { to: string; subject: string; text: string; action?: { kind: 'reset' | 'invite' | 'email-code'; tokenHash: string } };
 @Injectable()
 export class Mail implements OnModuleInit, OnModuleDestroy {
   private timer?: NodeJS.Timeout;
@@ -42,6 +42,13 @@ export class Mail implements OnModuleInit, OnModuleDestroy {
     const payload = [iv.toString('hex'), cipher.getAuthTag().toString('hex'), content.toString('hex')].join('.');
     return tx.mailJob.create({ data: { payload } });
   }
+  async signInNotice(user: { email:string; name:string }, method:string) {
+    const label = method === 'email-code' ? 'Email code' : method === 'google' ? 'Google' : 'Password';
+    await this.db.$transaction(tx => this.enqueue(tx, {
+      to:user.email, subject:'New sign-in to IssueTrack',
+      text:'Hi ' + user.name + ',\n\nYou signed in to your IssueTrack account at ' + new Date().toUTCString() + '.\nSign-in method: ' + label + '.\n\nIf this was you, no action is needed. If this was not you, secure your email account and contact your workspace administrator.',
+    }));
+  }
   private decrypt(payload: string): Message {
     const [iv, tag, content] = payload.split('.') as [string, string, string];
     const decipher = createDecipheriv('aes-256-gcm', this.key(), Buffer.from(iv, 'hex'));
@@ -69,7 +76,9 @@ export class Mail implements OnModuleInit, OnModuleDestroy {
           // Do not deliver obsolete reset/resend links after a newer request or revocation.
           const action = message.action;
           if (action) {
-            const valid = action.kind === 'reset'
+            const valid = action.kind === 'email-code'
+              ? await this.db.emailLoginCode.findFirst({ where: { codeHash: action.tokenHash, usedAt: null, attempts: { lt: 5 }, expiresAt: { gt: new Date() } } })
+              : action.kind === 'reset'
               ? await this.db.passwordReset.findFirst({ where: { tokenHash: action.tokenHash, usedAt: null, expiresAt: { gt: new Date() } } })
               : await this.db.invitation.findFirst({ where: { tokenHash: action.tokenHash, usedAt: null, revokedAt: null, expiresAt: { gt: new Date() } } });
             if (!valid) {

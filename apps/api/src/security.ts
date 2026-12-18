@@ -6,11 +6,12 @@ import { generateSecret, generateURI, verify } from 'otplib';
 import QRCode from 'qrcode';
 import { Db } from './db';
 import { verifyPassword } from './password';
+import { Mail } from './mail';
 export const digest = (s: string) => createHash('sha256').update(s).digest('hex');
 export type LoginResult = { user: { id: string; email: string; name: string }; token: string } | { mfaRequired: true; challenge: string };
 @Injectable()
 export class Security {
-  constructor(private readonly db: Db, private readonly jwt: JwtService) {}
+  constructor(private readonly db: Db, private readonly jwt: JwtService, private readonly mail: Mail) {}
   private key() {
     const key = process.env.MFA_ENCRYPTION_KEY || (process.env.NODE_ENV !== 'production' ? process.env.JWT_SECRET : '');
     if (!key || key.length < 32) throw new BadRequestException('MFA encryption is not configured by the administrator.');
@@ -31,11 +32,15 @@ export class Security {
       .then(token => ({ token, user: { id: user.id, name: user.name, email: user.email } }));
   }
   async finish(user: User, method = 'password'): Promise<LoginResult> {
-    if (!user.mfaEnabled) return this.session(user, method);
+    if (!user.mfaEnabled) return this.signedIn(user, method);
     const challenge = randomBytes(32).toString('hex');
     await this.db.loginChallenge.deleteMany({ where: { expiresAt: { lt: new Date() } } });
     await this.db.loginChallenge.create({ data: { hash: digest(challenge), userId: user.id, version: user.tokenVersion, method, expiresAt: new Date(Date.now()+180000) } });
     return { mfaRequired: true, challenge };
+  }
+  private async signedIn(user:User, method:string, mfa=false) {
+    await this.mail.signInNotice(user,method);
+    return this.session(user,method,mfa);
   }
   private lock(tx: Prisma.TransactionClient, id: string) {
     return tx.user.update({ where: { id }, data: { mfaFailures: { increment: 0 } } });
@@ -65,7 +70,7 @@ export class Security {
       return { user, method: item.method };
     });
     if (!result) throw new UnauthorizedException('Verification failed. Check your code or sign in again. Too many attempts temporarily lock verification.');
-    return this.session(result.user,result.method,true);
+    return this.signedIn(result.user,result.method,true);
   }
   async status(id: string) {
     const u = await this.db.user.findUniqueOrThrow({ where: { id } });

@@ -45,6 +45,7 @@ model User {
   assigned     Issue[]      @relation("Assignee")
   comments     Comment[]
   passwordReset PasswordReset?
+  emailLoginCode EmailLoginCode?
   invitationsSent Invitation[]
 }
 model Workspace {
@@ -114,6 +115,18 @@ model PasswordReset {
   expiresAt DateTime
   usedAt    DateTime?
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model EmailLoginCode {
+  userId      String   @id @db.Uuid
+  challenge   String   @unique
+  codeHash    String   @unique
+  version     Int
+  attempts    Int      @default(0)
+  requestedAt DateTime @default(now())
+  expiresAt   DateTime
+  usedAt      DateTime?
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 
 model Invitation {

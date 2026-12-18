@@ -32,7 +32,7 @@ The setup script creates an ignored environment file with a random signing secre
 - Responsive layouts, keyboard-accessible dialogs, input validation and error feedback.
 - Deployable database migration, health endpoint, CI, Render and Vercel configuration.
 
-PDF/CSV exports, email invitations, password recovery, authenticator MFA, Google sign-in/account linking and inbound GitHub webhooks are included. External integrations require the configuration in [DEPLOYMENT.md](DEPLOYMENT.md). Email verification for ordinary sign-ups, refresh tokens, audit history and pagination remain future enhancements. Registration is open.
+PDF/CSV exports, email invitations, email OTP sign-in, sign-in notification emails, optional authenticator MFA and inbound GitHub webhooks are included. Google login is deferred and removed from the interface. Start with [EMAIL_SETUP.md](EMAIL_SETUP.md) for the simple email flow, then [DEPLOYMENT.md](DEPLOYMENT.md) for hosting. Email verification for ordinary password sign-ups, refresh tokens, audit history and pagination remain future enhancements. Registration is open.
 
 ## Permissions
 
@@ -160,11 +160,13 @@ Authenticated endpoints: GET /api/projects/:id/reports/pdf and GET /api/projects
 
 ## Password recovery and invitations
 
-Select Forgot password on the sign-in screen. The response is the same whether an account exists or not. Recovery links expire in 30 minutes, work once, and a newer request invalidates the older link. A successful reset signs out existing sessions and queues a confirmation email.
+Every completed sign-in, including the initial sign-in at registration, queues a notification email with the time and sign-in method. Failed password/code attempts do not send sign-in notifications. Delivery happens through the existing durable mail worker and retries on temporary provider failures.
+
+Select Forgot password, enter your account email, then enter the emailed six-digit code to sign in directly. The response is the same whether an account exists or not. Codes expire in 10 minutes, work once, and allow at most five guesses. Resends have a 60-second account cooldown; a newly issued code invalidates the previous one. Codes use a keyed HMAC with a random per-request nonce, and queued emails are encrypted. This flow does not change the password or revoke other sessions. Existing authenticator MFA is still required if the account has enabled it. Previously issued password-reset links remain supported until they expire; new requests use email codes.
 
 On Team members, owners/admins can send email invitations, see delivery status, resend, and revoke them. Invitations expire after 7 days. Recipients sign in or register using the invited email, then explicitly accept. Invitations never change an existing member's role. Only an owner can invite admins; the sender must still have permission when the invitation is accepted.
 
-Tokens have 256 bits of randomness and are hashed in action records. Browser links carry tokens in the URL fragment, which is removed from the address bar after the page reads it. Fragments are not sent in HTTP referrers. Production uses strict-origin-when-cross-origin; local development uses Google's required no-referrer-when-downgrade policy. Email messages waiting for delivery are encrypted with AES-256-GCM. Delivered or failed message bodies are cleared. Do not rotate MAIL_ENCRYPTION_KEY while messages are queued; otherwise pending messages cannot be decrypted. By default the key derives from JWT_SECRET, so rotating that secret has the same effect.
+Invitation and legacy reset-link tokens have 256 bits of randomness and are hashed in action records. Browser links carry tokens in the URL fragment, which is removed from the address bar after the page reads it. Referrers are disabled. Email messages waiting for delivery are encrypted with AES-256-GCM. Delivered or failed message bodies are cleared. Do not rotate MAIL_ENCRYPTION_KEY while messages are queued; otherwise pending messages cannot be decrypted. By default the key derives from JWT_SECRET, so rotating that secret has the same effect. Rotating JWT_SECRET also invalidates pending email sign-in codes.
 
 ### Local inbox
 
@@ -178,7 +180,9 @@ Open http://localhost:8025 to read local messages. Default SMTP is 127.0.0.1:102
 
 ### Production email
 
-The Render Blueprint defaults to HTTPS delivery through Resend. Set these environment variables in Render:
+The Render Blueprint defaults to Gmail SMTP for a project without its own domain. Set SMTP_USER to the sender Gmail address, SMTP_PASS to its app password, and MAIL_FROM to that same address. It uses smtp.gmail.com:587 with STARTTLS. Choose a host/plan that permits outbound SMTP; Render's free web service blocks SMTP ports. See [EMAIL_SETUP.md](EMAIL_SETUP.md) for exact setup and provider references.
+
+For HTTPS delivery through Resend after you have a verified sender domain, set these environment variables in Render:
 
 - APP_URL: the exact HTTPS frontend URL.
 - EMAIL_PROVIDER: resend.
@@ -191,25 +195,22 @@ Alternatively choose EMAIL_PROVIDER=smtp and configure SMTP_HOST, SMTP_PORT, SMT
 A worker in the API process checks the durable database outbox every five seconds, claims jobs with a lease, and retries with backoff up to eight attempts. Undelivered messages older than 30 minutes fail and can be requested again. Delivery status means the mail provider accepted the message, not that it reached an inbox. Resend requests have stable idempotency keys; SMTP delivery is at least once and may duplicate after a process crash. Use MAIL_WORKER_DISABLED=1 only in tests. No real external email has been sent during development checks.
 
 New endpoints:
-- POST /api/auth/forgot-password: email.
-- POST /api/auth/reset-password: token and password.
+- POST /api/auth/forgot-password: email; queue a one-time sign-in code.
+- POST /api/auth/verify-email-code: email and six-digit code; return a session or an existing MFA challenge.
+- POST /api/auth/reset-password: token and password; legacy reset links only.
 - GET/POST /api/workspaces/:id/invitations: list/send; sending uses email and role.
 - DELETE /api/workspaces/:id/invitations/:invitationId: revoke.
 - POST /api/invitations/accept: token, authenticated as the invited account.
 
 The full database integration suite now also requires local Mailpit on ports 1025 and 8025. CI supplies both PostgreSQL and Mailpit. It checks actual SMTP receipt, expired/revoked/superseded links, wrong-account acceptance, concurrent token consumption, session revocation, report permissions, filter behavior, formula escaping and multi-page PDF generation. Mailpit contains only development/test mail; keep its ports bound to loopback.
 
-## Authenticator MFA and Google sign-in
+## Optional authenticator MFA
 
 Open Account security after signing in. Confirm your password, choose Set up authenticator, scan the QR code with an authenticator app, and enter its six-digit code. Save the ten recovery codes immediately; they are shown only once and each works once. Replacing codes invalidates the previous set. Enabling, disabling or replacing codes revokes existing sessions and returns a fresh session to the current browser.
 
-When MFA is enabled, both password and Google login return only a three-minute challenge. Verification is required before an API session is issued. Authenticator codes cannot be reused in the same time step. Five incorrect factor attempts lock verification for ten minutes across challenges. Sensitive security changes require a password or a Google sign-in within the last five minutes, plus an unused factor when MFA is enabled. A password reset preserves active MFA; keep recovery codes for a lost phone.
+When MFA is enabled, password and email-code login return only a three-minute challenge. Verification is required before an API session is issued. Authenticator codes cannot be reused in the same time step. Five incorrect factor attempts lock verification for ten minutes across challenges. Sensitive security changes require a password plus an unused factor when MFA is enabled. Email sign-in and legacy password reset preserve active MFA; keep recovery codes for a lost phone. MFA is optional and is not needed for the basic email flow.
 
 TOTP secrets are encrypted at rest with AES-256-GCM; recovery codes are hashed. Set a stable MFA_ENCRYPTION_KEY of at least 32 characters in production. The Render Blueprint generates one. Preserve it with database backups: changing it without a key migration makes existing authenticators unusable. Development falls back to JWT_SECRET; npm run setup initializes an explicit key while preserving that fallback value for existing local data.
-
-Set GOOGLE_CLIENT_ID on the API to a Google OAuth Web application client ID. The frontend discovers this public ID from /api/auth/config and displays Google's official sign-in button only when configured. No Google client secret, manually copied access token or Google password is needed. The backend verifies Google's signed ID token, audience, expiry, verified email and one-use nonce. Existing password accounts must explicitly link Google from Account security using their password; matching email alone never links an account. Google accounts with third-party email addresses must create a password account first and then link it.
-
-A new Google-only account can confirm authenticator settings with a fresh Google sign-in. To add a password, use Forgot password with its email address. Follow [Google's client setup guide](https://developers.google.com/identity/gsi/web/guides/get-google-api-clientid) and the exact origins in [DEPLOYMENT.md](DEPLOYMENT.md). Live Google sign-in still needs your real client ID; tests use a stub at the Google verification boundary and do not claim a live Google login.
 
 ## Inbound GitHub integration
 

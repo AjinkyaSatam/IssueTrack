@@ -118,19 +118,14 @@ test('Reports, password recovery, email invitations and SMTP delivery', { skip: 
       assert.equal(await db.membership.count({ where: { userId: recipient.id, workspaceId: ws.body.id } }), 0);
       await db.membership.update({ where: { userId_workspaceId: { userId: owner.id, workspaceId: ws.body.id } }, data: { role: 'OWNER' } });
     });
-    await t.test('reset responses do not enumerate accounts; expired/superseded/replayed tokens fail and sessions are revoked', async () => {
-      const unknown = await request(server).post('/api/auth/forgot-password').send({ email: 'unknown-' + suffix + '@example.test' }).expect(201);
-      const known = await request(server).post('/api/auth/forgot-password').send({ email: owner.email.toUpperCase() }).expect(201);
-      assert.deepEqual(unknown.body, known.body);
-      const first = await latestMail(owner.email, 'reset');
-      await request(server).post('/api/auth/forgot-password').send({ email: owner.email }).expect(201);
-      const second = await latestMail(owner.email, 'reset');
+    await t.test('previously issued reset links remain one-use, expire and revoke sessions', async () => {
+      const first=tokenHash(randomUUID()),second=tokenHash(randomUUID()),third=tokenHash(randomUUID());
+      await db.passwordReset.create({data:{userId:owner.id,tokenHash:tokenHash(second),expiresAt:new Date(Date.now()+60000)}});
       const next = 'new-test-password-after-reset-123';
       await request(server).post('/api/auth/reset-password').send({ token: first, password: next }).expect(400);
       await db.passwordReset.update({ where: { userId: owner.id }, data: { expiresAt: new Date(0) } });
       await request(server).post('/api/auth/reset-password').send({ token: second, password: next }).expect(400);
-      await request(server).post('/api/auth/forgot-password').send({ email: owner.email }).expect(201);
-      const third = await latestMail(owner.email, 'reset');
+      await db.passwordReset.update({where:{userId:owner.id},data:{tokenHash:tokenHash(third),expiresAt:new Date(Date.now()+60000)}});
       const results = await Promise.all([0, 1].map(() => request(server).post('/api/auth/reset-password').send({ token: third, password: next })));
       assert.deepEqual(results.map(r => r.status).sort(), [201, 400]);
       await request(server).get('/api/auth/me').set(auth(owner.token)).expect(401);

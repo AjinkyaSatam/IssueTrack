@@ -6,6 +6,7 @@ import { NestFactory } from '@nestjs/core';
 import request from 'supertest';
 import { AppModule, configure } from '../dist/app';
 import { Db } from '../dist/db';
+import { Mail } from '../dist/mail';
 
 test('PostgreSQL API: authentication, tenancy, roles, issue lifecycle, concurrency', { skip: process.env.TEST_DATABASE !== '1' }, async t => {
   const url = new URL(process.env.DATABASE_URL!);
@@ -16,6 +17,8 @@ test('PostgreSQL API: authentication, tenancy, roles, issue lifecycle, concurren
   await app.init();
   const server = app.getHttpServer();
   const db = app.get(Db);
+  const mail=app.get(Mail), jobs:string[]=[], enqueue=mail.enqueue.bind(mail);
+  mail.enqueue=async(tx,message)=>{const job=await enqueue(tx,message);jobs.push(job.id);return job;};
   const suffix = randomUUID();
   const password = 'a-strong-test-password-123';
   const emails: string[] = [];
@@ -97,6 +100,7 @@ test('PostgreSQL API: authentication, tenancy, roles, issue lifecycle, concurren
       assert.ok(remaining.body.every((issue: { assigneeId: string | null }) => issue.assigneeId === null));
     });
   } finally {
+    await db.mailJob.deleteMany({where:{id:{in:jobs}}});
     await db.workspace.deleteMany({ where: { id: { in: workspaceIds } } });
     await db.user.deleteMany({ where: { email: { in: emails } } });
     await app.close();
